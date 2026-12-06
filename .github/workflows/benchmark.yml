@@ -1,0 +1,126 @@
+name: Benchmark (RQ1)
+
+# Runs the full cold-load experiment on a GitHub-hosted runner with a pinned environment,
+# then commits raw data, statistics and figures to results/<run-number>/ and uploads them as an artifact.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Cold loads per condition'
+        default: '20'
+      profiles:
+        description: 'Profiles to run (comma separated: desktop,mobile)'
+        default: 'desktop,mobile'
+      specs:
+        description: 'Specs (g5,s8,g15,g30)'
+        default: 'g5,s8,g15,g30'
+      variants:
+        description: 'Variants (naive,virtual,serverindex,nextssr)'
+        default: 'naive,virtual,serverindex,nextssr'
+      chrome_version:
+        description: 'Chrome for Testing version (pinned)'
+        default: '158.0.8127.88'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      OUT: results/run-${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies (pinned by package-lock.json)
+        run: |
+          npm ci
+          pip install numpy==2.* pandas==2.* scipy==1.* matplotlib==3.* tabulate
+
+      - name: Install pinned Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: ${{ inputs.chrome_version }}
+          install-dependencies: true
+
+      - name: Restore the exact OpenAPI documents used in the paper
+        run: |
+          for f in specs/archived/*.json.gz; do gunzip -c "$f" > "specs/$(basename "$f" .gz)"; done
+          (cd specs && sha256sum -c SHA256SUMS)
+
+      - name: Build the SPA (A, B, C) and the Next.js app (D)
+        run: |
+          npx vite build --config spa/vite.config.mjs
+          cd next-app && ln -s ../node_modules node_modules && npx next build
+
+      - name: Start servers and warm the server-side cache
+        run: |
+          nohup node server.mjs > /tmp/spa.log 2>&1 &
+          (cd next-app && nohup npx next start -p 4002 > /tmp/next.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:4001/ >/dev/null && curl -sf localhost:4002/ >/dev/null && break; sleep 1; done
+          for s in g5 s8 g15 g30; do curl -sf -o /dev/null localhost:4001/api/index/$s; curl -sf -o /dev/null "localhost:4002/?spec=$s"; done
+
+      - name: Record environment
+        run: |
+          mkdir -p "$OUT"
+          {
+            echo "runner_os: $(lsb_release -ds)"
+            echo "kernel: $(uname -r)"
+            echo "cpu: $(lscpu | grep 'Model name' | sed 's/.*: *//')"
+            echo "vcpus: $(nproc)"
+            echo "memory: $(free -h | awk '/Mem/{print $2}')"
+            echo "node: $(node -v)"
+            echo "chrome: $('${{ steps.chrome.outputs.chrome-path }}' --version)"
+            echo "next: $(node -p "require('next/package.json').version")"
+            echo "react: $(node -p "require('react/package.json').version")"
+            echo "commit: $GITHUB_SHA"
+            echo "inputs: runs=${{ inputs.runs }} profiles=${{ inputs.profiles }} specs=${{ inputs.specs }} variants=${{ inputs.variants }}"
+            echo "date_utc: $(date -u +%FT%TZ)"
+          } | tee "$OUT/environment.txt"
+
+      - name: Run cold-load measurements
+        env:
+          CHROME: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          IFS=',' read -ra PROFS <<< "${{ inputs.profiles }}"
+          for p in "${PROFS[@]}"; do
+            node scripts/measure.mjs "$OUT/$p.jsonl" "${{ inputs.runs }}" "$p" "${{ inputs.specs }}" "${{ inputs.variants }}" > "$OUT/$p.log" 2>&1
+          done
+
+      - name: Measure server-side cost (cold parse, SSR latency under concurrency)
+        run: node scripts/server_cost.mjs > "$OUT/server_cost.json"
+
+      - name: Statistics, tables and figures
+        run: python scripts/analyze.py "$OUT" "$OUT/analysis"
+
+      - name: Upload results artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results-${{ github.run_number }}
+          path: results/run-${{ github.run_number }}
+
+      - name: Commit results to the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$OUT"
+          git commit -m "Benchmark results run ${{ github.run_number }}"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

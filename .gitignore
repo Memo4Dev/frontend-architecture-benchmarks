@@ -1,0 +1,6 @@
+node_modules/
+.dl/
+spa/dist/
+next-app/.next/
+next-app/node_modules
+specs/*.json

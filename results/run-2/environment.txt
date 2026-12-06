@@ -1,0 +1,12 @@
+runner_os: Ubuntu 24.04.5 LTS
+kernel: 7.0.0-1020-azure
+cpu: AMD EPYC 9V45 96-Core Processor
+vcpus: 2
+memory: 7.7Gi
+node: v22.23.5
+chrome: Google Chrome for Testing 158.0.8127.88 
+next: 15.5.29
+react: 19.3.1
+commit: 3c7a537f88f9be2ab17ee0e65f36994333e1d1e9
+inputs: runs=20 profiles=desktop,mobile specs=g5,s8,g15,g30 variants=naive,virtual,serverindex,nextssr
+date_utc: 2026-12-05T11:10:31Z

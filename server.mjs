@@ -1,0 +1,11 @@
+import express from 'express'; import compression from 'compression'; import path from 'path';
+import { load, opDetail } from './server-data.mjs';
+const root = path.dirname(new URL(import.meta.url).pathname); const specDir = path.join(root, 'specs');
+const app = express(); app.use(compression());
+app.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+app.get('/api/index/:spec', (req, res) => res.json(load(specDir, req.params.spec).index));
+app.get('/api/op/:spec/:id', (req, res) => { const d = load(specDir, req.params.spec); res.json(opDetail(d.spec, d.index, +req.params.id)); });
+app.get('/api/parsetime/:spec', (req, res) => res.json({ ms: load(specDir, req.params.spec).parseMs }));
+app.use('/specs', express.static(specDir, { etag: false, lastModified: false }));
+app.use(express.static(path.join(root, 'spa/dist'), { etag: false, lastModified: false }));
+app.listen(4001, () => console.log('spa server on 4001'));

@@ -1,0 +1,9 @@
+participant,order,scenario,condition,time_min,correct
+P01,manual_first,S1_missing_parameter,manual,,
+P01,manual_first,S1_missing_parameter,ai_ui,,
+P01,manual_first,S2_contract_violation,manual,,
+P01,manual_first,S2_contract_violation,ai_ui,,
+P01,manual_first,S3_edge_case,manual,,
+P01,manual_first,S3_edge_case,ai_ui,,
+P02,ai_first,S1_missing_parameter,manual,,
+P02,ai_first,S1_missing_parameter,ai_ui,,
